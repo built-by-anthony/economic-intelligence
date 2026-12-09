@@ -134,7 +134,8 @@ Why land files first instead of calling FRED from Databricks:
   storage location, while SQL `CREATE CATALOG` works. CI runs `bundle run setup -t prod` after every deploy; for dev,
   run `bundle deploy -t dev` then `bundle run setup -t dev`. Revisit bundle resources with `storage_root` after Phase 7.
 - One-time bootstrap outside the bundle (like `infra/bootstrap`): the CI service principal needs `CREATE CATALOG`
-  on the metastore and `CAN_USE` on the warehouse.
+  on the metastore, `CAN_USE` on the warehouse, and the `databricks-sql-access` workspace entitlement (needed for
+  the warehouse lookup in `bundle validate` and for running SQL tasks).
 - Workspace: `https://dbc-21474648-f078.cloud.databricks.com`, CLI profile `dbc-21474648-f078`.
 - Bundle targets: `dev` (`mode: development`) prefixes names per user (`dev_anthony_bronze`,
   `[dev anthony] <job>`) and pauses schedules; I deploy it by hand to test. `prod` runs as the service principal
