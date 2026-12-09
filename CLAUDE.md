@@ -29,7 +29,7 @@ EventBridge Scheduler (daily)
         │
         ▼
 Lambda fred_ingest (Python 3.12, stdlib only)
-   ├── reads FRED API key from Secrets Manager
+   ├── reads FRED API key from SSM Parameter Store (SecureString)
    ├── reads series list from config
    └── writes raw JSON ──► s3://economic-intelligence-raw-<account_id>/raw/fred/series_id=<ID>/ingest_date=<YYYY-MM-DD>/observations.json
                                          │
@@ -100,7 +100,7 @@ Why land files first instead of calling FRED from Databricks:
 
 **Lambda**
 - Python 3.12, **stdlib only** (`urllib.request`, `json`). Only `boto3` from the runtime. This keeps packaging to a plain `archive_file` zip.
-- Config via env vars: `BUCKET`, `RAW_PREFIX`, `FRED_SECRET_ARN`, `SERIES_CONFIG` (JSON) or a bundled `series.json`.
+- Config via env vars: `BUCKET`, `RAW_PREFIX`, `FRED_PARAM_NAME`, `SERIES_CONFIG` (JSON) or a bundled `series.json`.
 - Event input can override the run: `{"series_ids": [...], "observation_start": "1990-01-01"}` for backfills.
 - Log structured JSON lines (series_id, row count, s3 key, duration). Fail loudly: if any series fails, still write the
   others, then raise at the end so the run shows as an error.
@@ -147,16 +147,19 @@ Why land files first instead of calling FRED from Databricks:
 
 ### Phase 1 — Raw landing bucket
 - `s3.tf`: dedicated bucket `economic-intelligence-raw-<account_id>`, fully managed by this repo: versioning, SSE-S3,
-  public access block, ownership controls (BucketOwnerEnforced), lifecycle rule moving noncurrent versions to
-  cheaper storage / expiring them.
+  public access block, ownership controls (BucketOwnerEnforced), `prevent_destroy`, lifecycle rule expiring
+  noncurrent versions after 90 days (no storage-class transitions).
 - `tony-databricks` is unrelated to this project; never reference or modify it.
 - **Checkpoint:** `plan` shows only the expected resources; after my apply, `aws s3api get-bucket-versioning
   --bucket economic-intelligence-raw-<account_id>` shows Enabled.
 
 ### Phase 2 — FRED API key secret
-- `secrets.tf`: `aws_secretsmanager_secret` only, **no** `aws_secretsmanager_secret_version`, so the key never enters state.
-- I set the value myself: `aws secretsmanager put-secret-value --secret-id <arn> --secret-string '<key>'`.
-- **Checkpoint:** `aws secretsmanager get-secret-value` returns the key; `terraform state show` doesn't contain it.
+- `secrets.tf`: `aws_ssm_parameter` (SecureString, Standard tier, AWS-managed `aws/ssm` key) named
+  `/economic-intelligence/fred-api-key`, created with a placeholder value and `lifecycle { ignore_changes = [value] }`,
+  so the real key never enters state.
+- I set the value myself: `aws ssm put-parameter --name /economic-intelligence/fred-api-key --type SecureString
+  --overwrite --value '<key>'`.
+- **Checkpoint:** `aws ssm get-parameter --with-decryption` returns the key; `terraform state show` shows only the placeholder.
 
 ### Phase 3 — Lambda code (no infra yet)
 - `fred_client.py`: fetch with retries; `handler.py`: loop series, build keys, `put_object`.
@@ -169,7 +172,7 @@ Why land files first instead of calling FRED from Databricks:
 ### Phase 4 — Lambda infra + schedule
 - `lambda.tf`: `archive_file` zip, function (timeout sized for the series count, memory 256 MB), env vars,
   CloudWatch log group with retention set explicitly (create it in TF, before the function).
-- IAM role: `s3:PutObject` on `raw/*` only, `secretsmanager:GetSecretValue` on the one secret, logs.
+- IAM role: `s3:PutObject` on `raw/*` only, `ssm:GetParameter` on the one parameter, logs.
 - `scheduler.tf`: `aws_scheduler_schedule` (EventBridge Scheduler) daily, with its own IAM role to invoke the function.
 - `monitoring.tf`: CloudWatch alarm on Lambda `Errors` > 0 → SNS topic → my email.
 - **Checkpoint:** `aws lambda invoke` with a one-series payload writes the expected object; logs show the structured line.
@@ -213,8 +216,8 @@ Why land files first instead of calling FRED from Databricks:
 
 ## Progress
 
-- [ ] Phase 0 — Repo, tooling, state backend
-- [ ] Phase 1 — Raw landing bucket
+- [x] Phase 0 — Repo, tooling, state backend
+- [x] Phase 1 — Raw landing bucket
 - [ ] Phase 2 — FRED API key secret
 - [ ] Phase 3 — Lambda code
 - [ ] Phase 4 — Lambda infra + schedule
@@ -241,3 +244,11 @@ Record decisions here as we make them (date, decision, why).
   shared `tony-databricks`. Why: bucket-level settings (versioning, lifecycle, policy) can be owned fully by this
   repo without affecting other work, `destroy` is clean, and no risk of overlapping Unity Catalog external locations.
   State keeps its own bucket from `infra/bootstrap`.
+- 2026-12-09: AWS CLI profile `economic-intelligence` via `aws login` as IAM user `anthony-admin` (short-lived
+  credentials, no per-command MFA); region us-east-1. Bootstrap and backend set `profile` explicitly.
+- 2026-12-09: Raw bucket lifecycle expires noncurrent versions after 90 days, no IA/Glacier transition. Why:
+  IA/Glacier IR bill a 128 KB minimum per object plus transition fees, more than Standard for small FRED JSON;
+  90 days leaves time to recover a bad same-day rerun. Raw bucket has `prevent_destroy`: it's our raw history.
+- 2026-12-09: FRED key in SSM Parameter Store (SecureString, Standard tier), not Secrets Manager. Why: free vs
+  $0.40/secret/month, and rotation/cross-account features aren't needed. Terraform creates it with a placeholder and
+  `ignore_changes = [value]`; the real key is set by CLI and never enters state.
