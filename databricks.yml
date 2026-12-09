@@ -18,15 +18,6 @@ targets:
     run_as:
       service_principal_name: 7121e7f5-a1cf-4928-836b-b67a1c1aaa26
 
-artifacts:
-  economic-intelligence:
-    type: whl
-    path: . 
-    build: pip wheel . --no-deps -w dist
-    dynamic_version: true
-    files:
-      - source: dist/*.whl
-
 variables:
   catalog:
     default: economic_intelligence
