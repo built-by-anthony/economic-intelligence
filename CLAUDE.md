@@ -58,7 +58,7 @@ Why land files first instead of calling FRED from Databricks:
 ├── .gitignore                 # .terraform/, *.tfstate*, *.tfvars (except example), build/, .venv/
 ├── .github/workflows/ci.yml   # bundle validate on PRs; bundle deploy -t prod on push to main
 ├── databricks.yml             # Databricks bundle: dev + prod targets
-├── resources/                 # bundle resources (schemas.yml; jobs added in Phase 10)
+├── resources/                 # bundle resources (setup.job.yml; pipeline job added in Phase 10)
 ├── config/
 │   └── series.json            # FRED series IDs to ingest + notes on each
 ├── lambdas/
@@ -81,7 +81,8 @@ Why land files first instead of calling FRED from Databricks:
 │       ├── monitoring.tf
 │       └── databricks_access.tf   # IAM role Unity Catalog assumes
 └── databricks/
-    ├── 00_setup_volume.sql
+    ├── 00_setup_catalog.sql   # catalog + schemas, run by the setup job
+    ├── 01_setup_volume.sql
     ├── 10_bronze_copy_into.sql
     ├── 20_silver.sql
     └── 30_gold/
@@ -124,8 +125,16 @@ Why land files first instead of calling FRED from Databricks:
 
 **Databricks**
 - SQL first; Python notebooks only where SQL can't do it.
-- Catalog `economic_intelligence` (created once by hand in SQL, not managed by the bundle).
-  Schemas `bronze`, `silver`, `gold` are managed by the bundle in `resources/schemas.yml`.
+- Everything is managed in the repo, nothing by hand in the UI. One catalog per environment (`var.catalog`):
+  `economic_intelligence_dev` (dev target) and `economic_intelligence` (prod), each with schemas `bronze`, `silver`,
+  `gold` (no dev prefix needed, the catalog already separates environments).
+- Catalog and schemas are created by idempotent SQL (`databricks/00_setup_catalog.sql`, `CREATE ... IF NOT EXISTS`)
+  run by the bundle's `setup` job on the Serverless Starter Warehouse (looked up by name), not by bundle
+  `catalogs`/`schemas` resources: Free Edition's Default Storage makes the catalogs REST API reject catalogs without a
+  storage location, while SQL `CREATE CATALOG` works. CI runs `bundle run setup -t prod` after every deploy; for dev,
+  run `bundle deploy -t dev` then `bundle run setup -t dev`. Revisit bundle resources with `storage_root` after Phase 7.
+- One-time bootstrap outside the bundle (like `infra/bootstrap`): the CI service principal needs `CREATE CATALOG`
+  on the metastore and `CAN_USE` on the warehouse.
 - Workspace: `https://dbc-21474648-f078.cloud.databricks.com`, CLI profile `dbc-21474648-f078`.
 - Bundle targets: `dev` (`mode: development`) prefixes names per user (`dev_anthony_bronze`,
   `[dev anthony] <job>`) and pauses schedules; I deploy it by hand to test. `prod` runs as the service principal
@@ -191,7 +200,7 @@ Why land files first instead of calling FRED from Databricks:
 
 ### Phase 7 — Databricks storage credential, external location, volume
 - Create the storage credential (IAM role ARN from Phase 6) and external location in Catalog Explorer, then
-  **Test connection**. Then `00_setup_volume.sql` creates an external volume over `raw/`.
+  **Test connection**. Then `01_setup_volume.sql` creates an external volume over `raw/`.
 - Free Edition risk: S3 access from serverless isn't guaranteed. Access-key based reads reportedly fail;
   the IAM-role/Unity Catalog route has worked for others. If Test connection or a read fails, stop and we pick a fallback:
   (a) LinkedIn-verify and keep this design, or (b) have the Lambda also push files into a Databricks managed volume via the Files API.
@@ -218,7 +227,7 @@ Why land files first instead of calling FRED from Databricks:
 
 - [x] Phase 0 — Repo, tooling, state backend
 - [x] Phase 1 — Raw landing bucket
-- [ ] Phase 2 — FRED API key secret
+- [x] Phase 2 — FRED API key secret
 - [ ] Phase 3 — Lambda code
 - [ ] Phase 4 — Lambda infra + schedule
 - [ ] Phase 5 — Backfill
@@ -234,8 +243,10 @@ Record decisions here as we make them (date, decision, why).
 
 - 2026-12-09: Moved ingestion out of Databricks (wheel + `fred_ingestion` job removed) to Lambda → S3. Why: raw
   dated files keep vintages and ingestion doesn't depend on the Databricks side.
-- 2026-12-09: Kept catalog `economic_intelligence` instead of `econ`. Why: it already exists with the service principal's
-  grants and the bundle-managed schemas.
+- 2026-12-09: Catalogs are bundle-managed, one per environment (`economic_intelligence_dev`, `economic_intelligence`);
+  the hand-made catalog was dropped. Why: everything in the repo, as in an enterprise; separate catalogs keep dev
+  deploys from touching prod data. Created by a SQL `setup` job, not bundle resources, because the catalogs API fails
+  on Free Edition Default Storage ("Metastore storage root URL does not exist").
 - 2026-12-09: Kept the bundle and CI (validate on PR, deploy prod on main), including the dev target. Why: practice
   for enterprise Databricks work.
 - 2026-12-09: AWS naming `economic-intelligence-<thing>` and tag `project = "economic-intelligence"` (was

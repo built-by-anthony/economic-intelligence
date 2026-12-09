@@ -31,3 +31,6 @@ jobs:
             - uses: actions/checkout@v4
             - uses: databricks/setup-cli@v1.25.0
             - run: databricks bundle deploy -t prod
+            # Idempotent DDL (CREATE ... IF NOT EXISTS): creates the catalog and schemas the
+            # first time, no-op after that.
+            - run: databricks bundle run setup -t prod
