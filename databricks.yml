@@ -10,6 +10,10 @@ targets:
     default: true
     workspace:
       host: https://dbc-21474648-f078.cloud.databricks.com
+    # One catalog per environment, so dev deploys and runs never touch prod data.
+    # The setup job creates it (databricks/00_setup_catalog.sql).
+    variables:
+      catalog: economic_intelligence_dev
   prod:
     mode: production 
     workspace:
@@ -18,15 +22,11 @@ targets:
     run_as:
       service_principal_name: 7121e7f5-a1cf-4928-836b-b67a1c1aaa26
 
-artifacts:
-  economic-intelligence:
-    type: whl
-    path: . 
-    build: pip wheel . --no-deps -w dist
-    dynamic_version: true
-    files:
-      - source: dist/*.whl
-
 variables:
   catalog:
+    description: Unity Catalog catalog for this environment (created by the setup job).
     default: economic_intelligence
+  warehouse_id:
+    description: SQL warehouse that runs the SQL tasks. Looked up by name so no ID is hardcoded.
+    lookup:
+      warehouse: Serverless Starter Warehouse

@@ -1,0 +1,14 @@
+resources:
+  jobs:
+    setup:
+      name: setup
+      description: Creates the environment's catalog and bronze/silver/gold schemas. Idempotent; run after every deploy.
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+      tasks:
+        - task_key: setup_catalog
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ../databricks/00_setup_catalog.sql
