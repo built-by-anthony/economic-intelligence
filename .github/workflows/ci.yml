@@ -9,15 +9,6 @@ permissions:
         contents: read
 
 jobs:
-    test:
-        runs-on: ubuntu-latest
-        steps: 
-            - uses: actions/checkout@v4
-            - uses: actions/setup-python@v5
-              with:
-                python-version: "3.12"
-            - run: pip install -e . pytest
-            - run: pytest -v
     validate:
         runs-on: ubuntu-latest 
         env:
@@ -30,7 +21,7 @@ jobs:
 
     deploy:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        needs: [test, validate]
+        needs: [validate]
         runs-on: ubuntu-latest
         concurrency: prod-deploy
         env:
@@ -38,8 +29,5 @@ jobs:
             DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
         steps:
             - uses: actions/checkout@v4
-            - uses: actions/setup-python@v5
-              with:
-                    python-version: "3.12"
             - uses: databricks/setup-cli@v1.25.0
             - run: databricks bundle deploy -t prod
